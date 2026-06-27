@@ -16,7 +16,455 @@ import (
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
+	httpSwagger "github.com/swaggo/http-swagger"
 )
+
+const openAPISpec = `{
+	"openapi": "3.0.3",
+	"info": {
+		"title": "Chirpy API",
+		"version": "1.0.0",
+		"description": "Swagger docs for Chirpy"
+	},
+	"servers": [
+		{
+			"url": "http://localhost:8080"
+		}
+	],
+	"components": {
+		"securitySchemes": {
+			"BearerAuth": {
+				"type": "http",
+				"scheme": "bearer",
+				"bearerFormat": "JWT"
+			},
+			"ApiKeyAuth": {
+				"type": "apiKey",
+				"in": "header",
+				"name": "Authorization",
+				"description": "Use format: ApiKey <key>"
+			}
+		},
+		"schemas": {
+			"ErrorResponse": {
+				"type": "object",
+				"properties": {
+					"error": { "type": "string" }
+				},
+				"required": ["error"]
+			},
+			"Chirp": {
+				"type": "object",
+				"properties": {
+					"id": { "type": "string", "format": "uuid" },
+					"user_id": { "type": "string", "format": "uuid" },
+					"body": { "type": "string" },
+					"created_at": { "type": "string", "format": "date-time" },
+					"updated_at": { "type": "string", "format": "date-time" }
+				},
+				"required": ["id", "user_id", "body", "created_at", "updated_at"]
+			},
+			"User": {
+				"type": "object",
+				"properties": {
+					"id": { "type": "string", "format": "uuid" },
+					"created_at": { "type": "string", "format": "date-time" },
+					"updated_at": { "type": "string", "format": "date-time" },
+					"email": { "type": "string", "format": "email" },
+					"token": { "type": "string" },
+					"refresh_token": { "type": "string" },
+					"is_chirpy_red": { "type": "boolean" }
+				},
+				"required": ["id", "created_at", "updated_at", "email", "is_chirpy_red"]
+			},
+			"CreateUserRequest": {
+				"type": "object",
+				"properties": {
+					"email": { "type": "string", "format": "email" },
+					"password": { "type": "string" }
+				},
+				"required": ["email", "password"]
+			},
+			"LoginRequest": {
+				"type": "object",
+				"properties": {
+					"email": { "type": "string", "format": "email" },
+					"password": { "type": "string" },
+					"expires_in_seconds": { "type": "integer", "minimum": 1 }
+				},
+				"required": ["email", "password"]
+			},
+			"CreateChirpRequest": {
+				"type": "object",
+				"properties": {
+					"body": { "type": "string", "maxLength": 140 }
+				},
+				"required": ["body"]
+			},
+			"UpdateUserRequest": {
+				"type": "object",
+				"properties": {
+					"email": { "type": "string", "format": "email" },
+					"password": { "type": "string" }
+				},
+				"required": ["email", "password"]
+			},
+			"PolkaWebhookRequest": {
+				"type": "object",
+				"properties": {
+					"event": { "type": "string", "example": "user.upgraded" },
+					"data": {
+						"type": "object",
+						"properties": {
+							"user_id": { "type": "string", "format": "uuid" }
+						},
+						"required": ["user_id"]
+					}
+				},
+				"required": ["event", "data"]
+			}
+		}
+	},
+	"paths": {
+		"/api/healthz": {
+			"get": {
+				"summary": "Health check",
+				"responses": {
+					"200": {
+						"description": "OK",
+						"content": {
+							"text/plain": {
+								"schema": { "type": "string", "example": "OK" }
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/chirps": {
+			"get": {
+				"summary": "List chirps",
+				"parameters": [
+					{
+						"name": "author_id",
+						"in": "query",
+						"schema": { "type": "string", "format": "uuid" },
+						"description": "Filter chirps by author UUID"
+					},
+					{
+						"name": "sort",
+						"in": "query",
+						"schema": {
+							"type": "string",
+							"enum": ["asc", "desc"],
+							"default": "asc"
+						},
+						"description": "Sort by created_at"
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "List of chirps",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "array",
+									"items": { "$ref": "#/components/schemas/Chirp" }
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "Invalid query parameter",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					}
+				}
+			},
+			"post": {
+				"summary": "Create chirp",
+				"security": [{ "BearerAuth": [] }],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": { "$ref": "#/components/schemas/CreateChirpRequest" }
+						}
+					}
+				},
+				"responses": {
+					"201": {
+						"description": "Created",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/Chirp" }
+							}
+						}
+					},
+					"401": {
+						"description": "Missing or invalid Authorization header",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/chirps/{chirpID}": {
+			"get": {
+				"summary": "Get chirp by ID",
+				"parameters": [
+					{
+						"name": "chirpID",
+						"in": "path",
+						"required": true,
+						"schema": { "type": "string", "format": "uuid" }
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Chirp",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/Chirp" }
+							}
+						}
+					},
+					"400": {
+						"description": "Invalid chirp ID",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					},
+					"404": {
+						"description": "Not found",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"summary": "Delete chirp",
+				"security": [{ "BearerAuth": [] }],
+				"parameters": [
+					{
+						"name": "chirpID",
+						"in": "path",
+						"required": true,
+						"schema": { "type": "string", "format": "uuid" }
+					}
+				],
+				"responses": {
+					"204": { "description": "Deleted" },
+					"401": {
+						"description": "Invalid token",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					},
+					"403": {
+						"description": "Forbidden",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					},
+					"404": {
+						"description": "Not found",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/users": {
+			"post": {
+				"summary": "Create user",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": { "$ref": "#/components/schemas/CreateUserRequest" }
+						}
+					}
+				},
+				"responses": {
+					"201": {
+						"description": "Created",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/User" }
+							}
+						}
+					},
+					"400": {
+						"description": "Invalid request",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					}
+				}
+			},
+			"put": {
+				"summary": "Update user",
+				"security": [{ "BearerAuth": [] }],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": { "$ref": "#/components/schemas/UpdateUserRequest" }
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Updated",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/User" }
+							}
+						}
+					},
+					"401": {
+						"description": "Invalid token",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/login": {
+			"post": {
+				"summary": "Login user",
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": { "$ref": "#/components/schemas/LoginRequest" }
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "JWT and refresh token",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/User" }
+							}
+						}
+					},
+					"401": {
+						"description": "Invalid credentials",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/refresh": {
+			"post": {
+				"summary": "Refresh access token",
+				"security": [{ "BearerAuth": [] }],
+				"responses": {
+					"200": {
+						"description": "Refreshed",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/User" }
+							}
+						}
+					},
+					"401": {
+						"description": "Invalid or expired refresh token",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/revoke": {
+			"post": {
+				"summary": "Revoke refresh token",
+				"security": [{ "BearerAuth": [] }],
+				"responses": {
+					"204": {
+						"description": "Revoked"
+					},
+					"401": {
+						"description": "Invalid refresh token",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/polka/webhooks": {
+			"post": {
+				"summary": "Polka webhook",
+				"security": [{ "ApiKeyAuth": [] }],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": { "$ref": "#/components/schemas/PolkaWebhookRequest" }
+						}
+					}
+				},
+				"responses": {
+					"204": {
+						"description": "Processed"
+					},
+					"401": {
+						"description": "Invalid API key",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					},
+					"404": {
+						"description": "User not found",
+						"content": {
+							"application/json": {
+								"schema": { "$ref": "#/components/schemas/ErrorResponse" }
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}`
 
 type apiConfig struct {
 	fileServerHits atomic.Int32
@@ -88,6 +536,12 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("/app/", apiCfg.middlewareMetricsInc(http.StripPrefix("/app/", http.FileServer(http.Dir(filepathRoot)))))
+	mux.HandleFunc("GET /swagger/doc.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(openAPISpec))
+	})
+	mux.Handle("GET /swagger/", httpSwagger.Handler(httpSwagger.URL("/swagger/doc.json")))
 
 	mux.HandleFunc("GET /admin/metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
