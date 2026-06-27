@@ -1,0 +1,12 @@
+-- +goose Up
+CREATE TABLE chirps (
+     id SERIAL PRIMARY KEY,
+     user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     body TEXT NOT NULL,
+     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+ );
+
+
+-- +goose Down
+DROP TABLE IF EXISTS chirps;
